@@ -17,6 +17,7 @@ pipeline {
         REDIS_URL = 'redis://127.0.0.1:6379/1'
         DJANGO_SECRET_KEY = 'jenkins-ci-only-secret-key'
         DJANGO_ENV = 'development'
+        DJANGO_TESTING = 'true'
         DEBUG = 'False'
         EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
     }
@@ -25,9 +26,16 @@ pipeline {
         stage('Frontend') {
             steps {
                 dir('frontend') {
-                    sh 'npm ci'
-                    sh 'npm run lint'
-                    sh 'npm run build'
+                    sh '''
+                        if command -v npm >/dev/null 2>&1; then
+                            npm ci
+                            npm run lint
+                            npm run build
+                        else
+                            tar -cf - --exclude=node_modules --exclude=dist . | \
+                                docker run --rm -i -w /app node:22-alpine sh -c 'tar -xf - && npm ci && npm run lint && npm run build'
+                        fi
+                    '''
                 }
             }
         }
