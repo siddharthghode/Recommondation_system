@@ -284,7 +284,10 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@library.local')
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
 
 # Google OAuth
-GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
+GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '').strip()
+
+# Allow Google Identity Services popups / One Tap across origins
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
 
 # Security headers — active only when DEBUG=False
 if not DEBUG:

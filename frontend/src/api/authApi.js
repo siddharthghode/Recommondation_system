@@ -11,6 +11,8 @@ export const login = async (username, password, role) => {
 
 export const register = (userData) => apiClient.post("/auth/register/", userData);
 
+export const getGoogleConfig = () => apiClient.get("/auth/google/config/");
+
 export const googleLogin = async (payload) => {
   const body = typeof payload === "string" ? { credential: payload } : payload;
   const data = await apiClient.post("/auth/google/", body);

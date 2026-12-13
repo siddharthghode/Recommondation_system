@@ -209,72 +209,135 @@ class LoginView(APIView):
 # --------------------
 # Google OAuth Login & Registration
 # --------------------
+class GoogleConfigView(APIView):
+    """Expose public Google OAuth Client ID configuration to the frontend."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from django.conf import settings
+
+        client_id = (getattr(settings, 'GOOGLE_CLIENT_ID', '') or '').strip()
+        # If comma-separated IDs are configured, expose the primary Web Client ID
+        primary_client_id = client_id.split(',')[0].strip() if client_id else ''
+        return Response({
+            'enabled': bool(primary_client_id),
+            'client_id': primary_client_id,
+        })
+
+
 class GoogleLoginView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
         import json
+        import urllib.parse
         import urllib.request
         from django.conf import settings
-        from django.utils.crypto import get_random_string
         from .models import User, Department
 
-        token = request.data.get('credential') or request.data.get('id_token') or request.data.get('access_token')
-        if not token:
+        expected_client_id = (getattr(settings, 'GOOGLE_CLIENT_ID', '') or '').strip()
+        if not expected_client_id:
+            return Response(
+                {'error': 'Google OAuth is not configured on the server.'},
+                status=503,
+            )
+
+        allowed_client_ids = [
+            cid.strip() for cid in expected_client_id.split(',') if cid.strip()
+        ]
+
+        token = (
+            request.data.get('credential')
+            or request.data.get('id_token')
+            or request.data.get('access_token')
+        )
+        if not token or not isinstance(token, str):
             return Response({'error': 'Google credential or token is required'}, status=400)
 
         # Extra registration metadata if provided by frontend
         req_department = request.data.get('department')
         req_year = request.data.get('year')
-        req_role = request.data.get('role', 'student')
 
         google_user_info = None
 
-        # 1. Try Google ID Token verification endpoint
+        # 1. Try Google ID Token verification endpoint (GIS credential)
         try:
-            req_url = f"https://oauth2.googleapis.com/tokeninfo?id_token={token}"
+            query = urllib.parse.urlencode({'id_token': token})
+            req_url = f"https://oauth2.googleapis.com/tokeninfo?{query}"
             req = urllib.request.Request(req_url, headers={'User-Agent': 'Django-Backend'})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode('utf-8'))
-                    if 'email' in data:
+                    iss = data.get('iss')
+                    if 'email' in data and (not iss or iss in ('accounts.google.com', 'https://accounts.google.com')):
                         google_user_info = data
         except Exception:
             pass
 
-        # 2. Fallback: Try Google Access Token userinfo endpoint
+        # 2. Fallback: Try Google Access Token tokeninfo endpoint (preserves aud/azp)
         if not google_user_info:
             try:
-                req_url = "https://www.googleapis.com/oauth2/v3/userinfo"
-                req = urllib.request.Request(req_url, headers={'Authorization': f'Bearer {token}', 'User-Agent': 'Django-Backend'})
+                query = urllib.parse.urlencode({'access_token': token})
+                req_url = f"https://oauth2.googleapis.com/tokeninfo?{query}"
+                req = urllib.request.Request(req_url, headers={'User-Agent': 'Django-Backend'})
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode('utf-8'))
                         if 'email' in data:
                             google_user_info = data
+                            # Best-effort profile enrichment for given_name / family_name
+                            try:
+                                info_req = urllib.request.Request(
+                                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                                    headers={
+                                        'Authorization': f'Bearer {token}',
+                                        'User-Agent': 'Django-Backend',
+                                    },
+                                )
+                                with urllib.request.urlopen(info_req, timeout=5) as info_resp:
+                                    if info_resp.status == 200:
+                                        profile_data = json.loads(info_resp.read().decode('utf-8'))
+                                        for k in ('given_name', 'family_name', 'name'):
+                                            if profile_data.get(k) and not google_user_info.get(k):
+                                                google_user_info[k] = profile_data[k]
+                            except Exception:
+                                pass
             except Exception:
                 pass
 
         if not google_user_info or not google_user_info.get('email'):
             return Response({'error': 'Invalid or expired Google token. Please try again.'}, status=400)
 
-        # Validate token audience matches our client ID
-        expected_client_id = settings.GOOGLE_CLIENT_ID
-        if expected_client_id:
-            aud = google_user_info.get('aud') or google_user_info.get('azp')
-            if aud != expected_client_id:
+        # Require verified Google email
+        if str(google_user_info.get('email_verified', '')).lower() != 'true':
+            return Response({'error': 'Google account email is not verified.'}, status=400)
+
+        # Validate token audience matches configured client ID(s)
+        aud = google_user_info.get('aud')
+        azp = google_user_info.get('azp')
+        if aud:
+            if aud not in allowed_client_ids:
                 return Response({'error': 'Google token audience mismatch.'}, status=400)
+        elif azp:
+            if azp not in allowed_client_ids:
+                return Response({'error': 'Google token audience mismatch.'}, status=400)
+        else:
+            return Response({'error': 'Google token audience mismatch.'}, status=400)
 
         email = google_user_info.get('email', '').lower().strip()
-        first_name = google_user_info.get('given_name') or google_user_info.get('name', '').split(' ')[0] or ''
-        last_name = google_user_info.get('family_name') or (google_user_info.get('name', '').split(' ')[-1] if ' ' in google_user_info.get('name', '') else '')
+        full_name = google_user_info.get('name', '').strip()
+        first_name = google_user_info.get('given_name') or (full_name.split(' ')[0] if full_name else '')
+        last_name = google_user_info.get('family_name') or (full_name.split(' ')[-1] if ' ' in full_name else '')
 
         with transaction.atomic():
-            # Check if user with this email already exists
-            user = User.objects.filter(email=email).first()
+            # Check if user with this email already exists (case-insensitive)
+            user = User.objects.filter(email__iexact=email).first()
+
+            if user and not user.is_active:
+                return Response({'error': 'This account has been deactivated.'}, status=403)
 
             if not user:
-                # Check if user exists by username derived from email
+                # Derive unique username from email prefix
                 base_username = email.split('@')[0]
                 username = base_username
                 counter = 1
@@ -283,7 +346,7 @@ class GoogleLoginView(APIView):
                     counter += 1
 
                 # Only allow student role creation via public Google OAuth
-                role = 'student' if req_role not in ['librarian', 'admin'] else 'student'
+                role = 'student'
 
                 try:
                     user = User.objects.create(
@@ -297,15 +360,14 @@ class GoogleLoginView(APIView):
                     user.save()
                 except IntegrityError:
                     # Concurrently created by a parallel request
-                    user = User.objects.filter(email=email).first()
+                    user = User.objects.filter(email__iexact=email).first()
 
                 # Configure student profile
                 if user and hasattr(user, 'profile'):
                     profile = user.profile
-                    # Set a friendly student ID based on username if default
                     if not profile.student_id or profile.student_id == username:
                         profile.student_id = f"G-{username}"
-                    
+
                     if req_department:
                         dept_obj, _ = Department.objects.get_or_create(name=req_department)
                         profile.department = dept_obj
@@ -320,20 +382,24 @@ class GoogleLoginView(APIView):
 
                     profile.save()
             else:
-                # Optionally update profile details if provided
+                # Only fill missing profile details if provided
                 if hasattr(user, 'profile') and (req_department or req_year):
                     profile = user.profile
-                    if req_department:
+                    updated = False
+                    if req_department and not profile.department:
                         dept_obj, _ = Department.objects.get_or_create(name=req_department)
                         profile.department = dept_obj
                         user.department = dept_obj
                         user.save()
-                    if req_year:
+                        updated = True
+                    if req_year and profile.year is None:
                         try:
                             profile.year = int(req_year)
+                            updated = True
                         except (ValueError, TypeError):
                             pass
-                    profile.save()
+                    if updated:
+                        profile.save()
 
         # Create JWT tokens
         refresh = RefreshToken.for_user(user)

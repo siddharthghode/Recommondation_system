@@ -1,27 +1,72 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { googleLogin } from "../services/api";
+import { getGoogleConfig, googleLogin } from "../services/api";
 
-const GOOGLE_CLIENT_ID =
-  import.meta.env.VITE_GOOGLE_CLIENT_ID ||
-  "375016986672-gm5u85d21g1tlb7vbdv1uvms356surcs.apps.googleusercontent.com";
+const BUILD_GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
+
+let runtimeConfigPromise = null;
+
+const fetchRuntimeGoogleClientId = () => {
+  if (BUILD_GOOGLE_CLIENT_ID) {
+    return Promise.resolve(BUILD_GOOGLE_CLIENT_ID);
+  }
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = getGoogleConfig()
+      .then((res) => (res?.enabled && res?.client_id ? String(res.client_id).trim() : ""))
+      .catch(() => "");
+  }
+  return runtimeConfigPromise;
+};
 
 export default function GoogleAuthButton({
   onSuccess,
   onError,
+  onAvailabilityChange,
   isRegister = false,
   extraData = {},
   disabled = false,
 }) {
   const googleBtnRef = useRef(null);
+  const onSuccessRef = useRef(onSuccess);
+  const onErrorRef = useRef(onError);
+  const onAvailabilityRef = useRef(onAvailabilityChange);
+
+  const [clientId, setClientId] = useState(BUILD_GOOGLE_CLIENT_ID);
+  const [configResolved, setConfigResolved] = useState(Boolean(BUILD_GOOGLE_CLIENT_ID));
   const [scriptLoaded, setScriptLoaded] = useState(false);
+  const [btnRendered, setBtnRendered] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+    onErrorRef.current = onError;
+    onAvailabilityRef.current = onAvailabilityChange;
+  }, [onSuccess, onError, onAvailabilityChange]);
+
+  useEffect(() => {
+    let active = true;
+    if (BUILD_GOOGLE_CLIENT_ID) {
+      onAvailabilityRef.current?.(true);
+      return undefined;
+    }
+
+    fetchRuntimeGoogleClientId().then((resolvedId) => {
+      if (!active) return;
+      setClientId(resolvedId);
+      setConfigResolved(true);
+      onAvailabilityRef.current?.(Boolean(resolvedId));
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const extraDataStr = JSON.stringify(extraData);
 
   const handleCredentialResponse = useCallback(
     async (response) => {
       if (!response || !response.credential) {
-        if (onError) onError("Failed to obtain Google credentials");
+        onErrorRef.current?.("Failed to obtain Google credentials");
         return;
       }
 
@@ -33,27 +78,25 @@ export default function GoogleAuthButton({
         };
 
         const data = await googleLogin(payload);
-        if (onSuccess) {
-          onSuccess(data);
-        }
+        onSuccessRef.current?.(data);
       } catch (err) {
         console.error("Google Auth error:", err);
-        if (onError) {
-          onError(
-            err.message ||
-              err.error ||
-              err.detail ||
-              "Google authentication failed. Please try again."
-          );
-        }
+        onErrorRef.current?.(
+          err.message ||
+            err.error ||
+            err.detail ||
+            "Google authentication failed. Please try again."
+        );
       } finally {
         setLoading(false);
       }
     },
-    [extraDataStr, onError, onSuccess]
+    [extraDataStr]
   );
 
   useEffect(() => {
+    if (!configResolved || !clientId) return undefined;
+
     let script = document.getElementById("google-gsi-script");
 
     const initializeGoogle = () => {
@@ -61,12 +104,14 @@ export default function GoogleAuthButton({
       if (window.google?.accounts?.id) {
         try {
           window.google.accounts.id.initialize({
-            client_id: GOOGLE_CLIENT_ID,
+            client_id: clientId,
             callback: handleCredentialResponse,
             auto_select: false,
           });
 
           if (googleBtnRef.current) {
+            const containerWidth = googleBtnRef.current.offsetWidth || 360;
+            const buttonWidth = Math.min(400, Math.max(220, containerWidth));
             googleBtnRef.current.innerHTML = "";
             window.google.accounts.id.renderButton(googleBtnRef.current, {
               theme: "outline",
@@ -74,9 +119,10 @@ export default function GoogleAuthButton({
               type: "standard",
               shape: "rectangular",
               text: isRegister ? "signup_with" : "signin_with",
-              width: "100%",
+              width: buttonWidth,
               logo_alignment: "left",
             });
+            setBtnRendered(Boolean(googleBtnRef.current.children?.length));
           }
         } catch (err) {
           console.warn("Google GIS render warning:", err);
@@ -93,7 +139,7 @@ export default function GoogleAuthButton({
         script.src = "https://accounts.google.com/gsi/client";
         script.async = true;
         script.defer = true;
-        script.onload = initializeGoogle;
+        script.addEventListener("load", initializeGoogle);
         document.body.appendChild(script);
       } else {
         script.addEventListener("load", initializeGoogle);
@@ -105,7 +151,7 @@ export default function GoogleAuthButton({
         script.removeEventListener("load", initializeGoogle);
       }
     };
-  }, [isRegister, handleCredentialResponse]);
+  }, [configResolved, clientId, isRegister, handleCredentialResponse]);
 
   const handleCustomClick = () => {
     if (window.google?.accounts?.id) {
@@ -115,11 +161,15 @@ export default function GoogleAuthButton({
         }
       });
     } else {
-      if (onError) {
-        onError("Google Sign-In SDK is loading or unavailable. Please check your network connection.");
-      }
+      onErrorRef.current?.(
+        "Google Sign-In SDK is loading or unavailable. Please check your network connection."
+      );
     }
   };
+
+  if (!configResolved || !clientId) {
+    return null;
+  }
 
   return (
     <div className="w-full space-y-3">
@@ -132,7 +182,7 @@ export default function GoogleAuthButton({
       />
 
       {/* Custom Google Button Fallback */}
-      {(!scriptLoaded || !googleBtnRef.current?.children?.length) && (
+      {(!scriptLoaded || !btnRendered) && (
         <button
           type="button"
           onClick={handleCustomClick}

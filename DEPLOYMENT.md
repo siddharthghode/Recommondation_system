@@ -145,6 +145,7 @@ FRONTEND_PORT=80
 # GOOGLE OAUTH CONFIGURATION (Optional)
 # ==============================================================================
 GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
+VITE_GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
 
 # ==============================================================================
 # EMAIL CONFIGURATION (Brevo HTTP API - Required for OTPs)
@@ -253,6 +254,52 @@ If you wish to terminate SSL at the host level:
 
 ---
 
+## 7A. Google OAuth 2.0 Production Configuration
+
+This application uses **Google Identity Services (GIS)** ID token verification (no OAuth Client Secret is required on the server). Follow these steps to enable "Sign in with Google" in production:
+
+### 1. Create OAuth Credentials in Google Cloud Console
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select or create your project.
+2. Go to **APIs & Services > OAuth consent screen**:
+   - Choose **External** (or **Internal** if restricting strictly to a Google Workspace university domain).
+   - Fill in **App name**, **User support email**, **Authorized domains** (e.g., `yourdomain.com`), and **Developer contact information**.
+   - Scopes: only the default non-sensitive scopes (`openid`, `email`, `profile`) are required.
+   - **Important for Production**: Under **Publishing status**, click **Publish App** (leave it in *Testing* only while testing with up to 100 listed test emails).
+3. Go to **APIs & Services > Credentials > Create Credentials > OAuth client ID**:
+   - **Application type**: **Web application**
+   - **Authorized JavaScript origins** (must match exact scheme, host, and port with **no trailing slash**):
+     - Production domain: `https://yourdomain.com` and `https://www.yourdomain.com`
+     - Render static site (if using Render): `https://library-frontend.onrender.com`
+     - Local development (optional): `http://localhost:5173`, `http://localhost`
+   - **Authorized redirect URIs**: Not required for GIS button/One Tap popup flow, though adding your origin URL is harmless.
+4. Copy the generated **Client ID** (`xxxx.apps.googleusercontent.com`).
+
+### 2. Configure Production Environment Variables
+
+#### Option A: Docker Compose / VPS
+Set the Client ID in the root `.env` file:
+```env
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+VITE_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+```
+Then rebuild and restart both services so the frontend bundle receives `VITE_GOOGLE_CLIENT_ID` at build time and the backend validates token audiences against `GOOGLE_CLIENT_ID`:
+```bash
+docker compose up -d --build backend frontend
+```
+> **Note**: Even if the frontend image was pre-built without `VITE_GOOGLE_CLIENT_ID`, the frontend automatically queries `/api/auth/google/config/` at runtime to pick up `GOOGLE_CLIENT_ID` from the backend. If `GOOGLE_CLIENT_ID` is unset on the backend, `/api/auth/google/` fails closed (`503`) and the Google Sign-In button is automatically hidden.
+
+#### Option B: Render (`render.yaml`)
+In the Render Dashboard:
+1. Set `GOOGLE_CLIENT_ID` on the **`library-backend`** service.
+2. Set `VITE_GOOGLE_CLIENT_ID` to the exact same Client ID on the **`library-frontend`** static site and trigger a rebuild.
+
+### 3. Reverse Proxy Headers (HTTPS)
+If you terminate SSL on a host Nginx / load balancer in front of `library_frontend`, ensure it preserves:
+- `Cross-Origin-Opener-Policy: same-origin-allow-popups` (do **not** force `same-origin`, which blocks Google Sign-In popups)
+- `Referrer-Policy: strict-origin-when-cross-origin` (required by GIS to verify the request origin)
+
+---
+
 ## 8. Database Backups & Maintenance
 
 > Replace `postgres` and `library_recommondation` below if you changed `POSTGRES_USER` or `POSTGRES_DB` in `.env`.
@@ -282,6 +329,9 @@ Add a cron job (`crontab -e`):
 | **`CSRF verification failed` (403)** | Missing domain in CSRF whitelist | Add `https://yourdomain.com` to `CSRF_TRUSTED_ORIGINS` in `.env` and run `docker compose up -d backend`. |
 | **`DisallowedHost` (400)** | Domain not in allowed hosts | Add your domain to `ALLOWED_HOSTS` in `.env`. |
 | **OTP Email not sending** | Invalid Brevo API key or unverified sender | Verify `BREVO_API_KEY` and ensure `DEFAULT_FROM_EMAIL` matches a verified sender in Brevo. Check logs with `docker compose logs backend`. |
-| **Google Sign-In `origin_mismatch`** | Google Cloud Console origin missing | Add `https://yourdomain.com` to Authorized JavaScript Origins in Google Cloud Console. |
+| **Google Sign-In `origin_mismatch`** | Google Cloud Console origin missing | Add `https://yourdomain.com` (and `https://www.yourdomain.com`, without trailing slashes) to **Authorized JavaScript origins** in Google Cloud Console. |
+| **Google Sign-In `403: access_denied` for other users** | OAuth consent screen still in *Testing* mode | Go to Google Cloud Console > **OAuth consent screen** and click **Publish App**. |
+| **Google Sign-In button hidden or returns `503`** | `GOOGLE_CLIENT_ID` not configured on backend | Set `GOOGLE_CLIENT_ID` in `.env` (or Render backend env) and restart `backend`: `docker compose up -d backend`. |
+| **Google token audience mismatch (`400`)** | Frontend & backend Client IDs differ | Ensure `VITE_GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_ID` use the exact same Web Client ID, then rebuild `frontend` if set at build time. |
 | **Out of Memory during build** | RAM exhausted during `npm run build` | Add a 2GB swap file as documented in Section 2. |
 | **Redis connection failure** | Redis container not running or URL mismatch | Run `docker compose ps` to ensure `library_redis` is healthy. Test with `docker compose exec backend python manage.py check_redis`. (Django gracefully falls back if Redis is offline with `IGNORE_EXCEPTIONS=True`). |

@@ -347,3 +347,127 @@ class AccountsDepartmentAuthorizationTests(TestCase):
         self.assertEqual(resp_missing.status_code, 400)
 
 
+class GoogleOAuthTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.dept = Department.objects.create(name="Computer Science")
+        self.test_client_id = "test-prod-client.apps.googleusercontent.com"
+
+    def test_google_config_endpoint_reflects_setting(self):
+        with self.settings(GOOGLE_CLIENT_ID=""):
+            resp = self.client.get("/api/auth/google/config/")
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.data, {"enabled": False, "client_id": ""})
+
+        with self.settings(GOOGLE_CLIENT_ID=self.test_client_id):
+            resp = self.client.get("/api/auth/google/config/")
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(
+                resp.data,
+                {"enabled": True, "client_id": self.test_client_id},
+            )
+
+    def test_google_login_fails_closed_when_not_configured(self):
+        with self.settings(GOOGLE_CLIENT_ID=""):
+            resp = self.client.post("/api/auth/google/", {"credential": "dummy-token"})
+            self.assertEqual(resp.status_code, 503)
+
+    def _mock_urlopen_json(self, payload, status=200):
+        import json
+        from unittest.mock import MagicMock
+
+        raw = json.dumps(payload).encode("utf-8")
+        mock_resp = MagicMock()
+        mock_resp.status = status
+        mock_resp.read.return_value = raw
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
+        return mock_resp
+
+    def test_google_login_rejects_audience_mismatch(self):
+        from unittest.mock import patch
+
+        token_payload = {
+            "iss": "https://accounts.google.com",
+            "aud": "other-app.apps.googleusercontent.com",
+            "email": "student@example.com",
+            "email_verified": "true",
+        }
+        with self.settings(GOOGLE_CLIENT_ID=self.test_client_id):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_json(token_payload)):
+                resp = self.client.post("/api/auth/google/", {"credential": "valid-jwt"})
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("audience", resp.data["error"])
+
+    def test_google_login_rejects_unverified_email(self):
+        from unittest.mock import patch
+
+        token_payload = {
+            "iss": "https://accounts.google.com",
+            "aud": self.test_client_id,
+            "email": "unverified@example.com",
+            "email_verified": "false",
+        }
+        with self.settings(GOOGLE_CLIENT_ID=self.test_client_id):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_json(token_payload)):
+                resp = self.client.post("/api/auth/google/", {"credential": "valid-jwt"})
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("verified", resp.data["error"])
+
+    def test_google_login_creates_student_and_enforces_student_role(self):
+        from unittest.mock import patch
+
+        token_payload = {
+            "iss": "https://accounts.google.com",
+            "aud": self.test_client_id,
+            "email": "new.google.user@example.com",
+            "email_verified": "true",
+            "given_name": "New",
+            "family_name": "Student",
+        }
+        with self.settings(GOOGLE_CLIENT_ID=self.test_client_id):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_json(token_payload)):
+                resp = self.client.post(
+                    "/api/auth/google/",
+                    {
+                        "credential": "valid-jwt",
+                        "role": "admin",
+                        "department": "Computer Science",
+                        "year": 2,
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.data["role"], "student")
+                self.assertEqual(resp.data["approval_status"], "pending")
+                self.assertIn("access", resp.data)
+                self.assertIn("refresh", resp.data)
+
+                user = User.objects.get(email="new.google.user@example.com")
+                self.assertEqual(user.role, "student")
+                self.assertEqual(user.profile.department, self.dept)
+                self.assertEqual(user.profile.year, 2)
+                self.assertTrue(user.profile.student_id.startswith("G-"))
+
+    def test_google_login_rejects_inactive_existing_user(self):
+        from unittest.mock import patch
+
+        user = User.objects.create_user(
+            username="inactive_google",
+            email="inactive@example.com",
+            password="Password123!",
+            role="student",
+            is_active=False,
+        )
+        token_payload = {
+            "iss": "https://accounts.google.com",
+            "aud": self.test_client_id,
+            "email": user.email,
+            "email_verified": "true",
+        }
+        with self.settings(GOOGLE_CLIENT_ID=self.test_client_id):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_json(token_payload)):
+                resp = self.client.post("/api/auth/google/", {"credential": "valid-jwt"})
+                self.assertEqual(resp.status_code, 403)
+
+
+

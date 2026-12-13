@@ -58,6 +58,9 @@ export default function Login() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleAuthAvailable, setGoogleAuthAvailable] = useState(
+    Boolean((import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim())
+  );
 
   // Fetch departments from DB
   useEffect(() => {
@@ -980,31 +983,35 @@ export default function Login() {
                       {otpLoading ? "Sending Code..." : "Send Verification Code"}
                     </button>
 
-                    <div className="my-4 flex items-center gap-3">
-                      <div className="h-px bg-slate-200 flex-1" />
-                      <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-                        or register with
-                      </span>
-                      <div className="h-px bg-slate-200 flex-1" />
-                    </div>
+                    {googleAuthAvailable && (
+                      <>
+                        <div className="my-4 flex items-center gap-3">
+                          <div className="h-px bg-slate-200 flex-1" />
+                          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+                            or register with
+                          </span>
+                          <div className="h-px bg-slate-200 flex-1" />
+                        </div>
 
-                    <div className="space-y-1.5 pt-1">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                        Academic Department (Optional for Google Sign-In)
-                      </label>
-                      <select
-                        value={department}
-                        onChange={(e) => setDepartment(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-900 bg-white focus:outline-none focus:ring-4 focus:ring-blue-600/10 focus:border-blue-600 transition-all"
-                      >
-                        <option value="">-- Choose Department (or select in Profile) --</option>
-                        {departments.map((dept) => {
-                          const name = typeof dept === "object" ? dept.name : dept;
-                          const key = typeof dept === "object" ? dept.id : dept;
-                          return <option key={key} value={name}>{name}</option>;
-                        })}
-                      </select>
-                    </div>
+                        <div className="space-y-1.5 pt-1">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                            Academic Department (Optional for Google Sign-In)
+                          </label>
+                          <select
+                            value={department}
+                            onChange={(e) => setDepartment(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm text-slate-900 bg-white focus:outline-none focus:ring-4 focus:ring-blue-600/10 focus:border-blue-600 transition-all"
+                          >
+                            <option value="">-- Choose Department (or select in Profile) --</option>
+                            {departments.map((dept) => {
+                              const name = typeof dept === "object" ? dept.name : dept;
+                              const key = typeof dept === "object" ? dept.id : dept;
+                              return <option key={key} value={name}>{name}</option>;
+                            })}
+                          </select>
+                        </div>
+                      </>
+                    )}
 
                     <GoogleAuthButton
                       isRegister={true}
@@ -1015,6 +1022,7 @@ export default function Login() {
                       }}
                       onSuccess={handleGoogleSuccess}
                       onError={handleGoogleError}
+                      onAvailabilityChange={setGoogleAuthAvailable}
                       disabled={loading || otpLoading}
                     />
                   </form>
@@ -1360,13 +1368,15 @@ export default function Login() {
                   )}
                 </button>
 
-                <div className="my-4 flex items-center gap-3">
-                  <div className="h-px bg-slate-200 flex-1" />
-                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-                    or continue with
-                  </span>
-                  <div className="h-px bg-slate-200 flex-1" />
-                </div>
+                {googleAuthAvailable && (
+                  <div className="my-4 flex items-center gap-3">
+                    <div className="h-px bg-slate-200 flex-1" />
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+                      or continue with
+                    </span>
+                    <div className="h-px bg-slate-200 flex-1" />
+                  </div>
+                )}
 
                 <GoogleAuthButton
                   isRegister={false}
@@ -1375,6 +1385,7 @@ export default function Login() {
                   }}
                   onSuccess={handleGoogleSuccess}
                   onError={handleGoogleError}
+                  onAvailabilityChange={setGoogleAuthAvailable}
                   disabled={loading}
                 />
               </form>
