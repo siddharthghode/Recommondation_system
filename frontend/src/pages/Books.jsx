@@ -1,14 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import BookCard from '../components/BookCard';
 import BookDetail from '../components/BookDetail';
+import DriftWall from '../components/DriftWall';
 import Loading from '../components/Loading';
 import ErrorMessage from '../components/ErrorMessage';
-import Footer from '../components/Footer';
 import { BASE_URL, getDepartments } from '../services/api';
 
 const PAGE_SIZE = 20;
+const BOOK_PLACEHOLDER = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=400&h=560&fit=crop';
+const HERO_FALLBACK_ITEMS = [
+  { image: '/images/bookshelf.jpeg', title: 'Department Library' },
+  { image: '/images/study.jpeg', title: 'Academic Study' },
+  { image: '/images/reading.jpeg', title: 'Reading Space' },
+  { image: '/images/calm_reading.jpeg', title: 'Quiet Study' },
+  { image: '/images/fiction.jpeg', title: 'Literature & Tech' },
+  { image: '/images/history.jpeg', title: 'Research Archives' },
+  { image: '/images/wide_library_image.jpeg', title: 'Main Hall' },
+];
 
 export default function Books() {
   const [books, setBooks] = useState([]);
@@ -23,6 +33,7 @@ export default function Books() {
   const [selectedBook, setSelectedBook] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [viewMode, setViewMode] = useState('grid');
   const [userProfile, setUserProfile] = useState(null);
   const [approvalStatus, setApprovalStatus] = useState(() => localStorage.getItem("approval_status") || "approved");
 
@@ -120,21 +131,74 @@ export default function Books() {
     };
   }, [page, selectedDept, category, debouncedQuery]);
 
+  const wallItems = useMemo(
+    () =>
+      books.map((book) => ({
+        image: book.thumbnail || BOOK_PLACEHOLDER,
+        title: book.title,
+        subtitle: book.authors || 'Unknown Author',
+        book,
+      })),
+    [books]
+  );
+
+  const heroWallItems = wallItems.length > 0 ? wallItems : HERO_FALLBACK_ITEMS;
+
   return (
     <>
-      {/* ── Hero Header ─────────────────────────────────────────────────── */}
-      <section className="pt-12 pb-8 bg-gradient-to-br from-blue-700 to-blue-600">
-        <div className="w-[90%] max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8">
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="text-center">
+      {/* ── Hero Header with Interactive DriftWall ──────────────────────── */}
+      <section className="relative h-[400px] md:h-[430px] bg-[#0b0b0c] overflow-hidden border-b border-slate-800">
+        <div className="absolute inset-0">
+          <DriftWall
+            items={heroWallItems}
+            columns={5}
+            tileWidth={165}
+            tileHeight={225}
+            gap={18}
+            tilt={0}
+            turn={-14}
+            perspective={1150}
+            depth={120}
+            speed={42}
+            direction="up"
+            variance={0.45}
+            parallax={0.6}
+            lift={64}
+            fade={0.25}
+            dim={0.55}
+            overlayColor="#0b0b0c"
+            radius={14}
+            roll={0}
+            pauseOnHover={false}
+            grayscale={false}
+            showLabels
+            fallbackImage={BOOK_PLACEHOLDER}
+            onItemClick={(item) => item.book && setSelectedBook(item.book)}
+          />
+        </div>
+
+        <div className="pointer-events-none relative z-10 h-full w-[90%] max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-center">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5 }}
+            className="pointer-events-auto w-full max-w-2xl text-center bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-3xl p-6 sm:p-8 shadow-2xl"
+          >
+            {selectedDept !== 'All' && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-300 bg-blue-500/15 border border-blue-400/30 px-3 py-1 rounded-full mb-3">
+                <span>🏛</span>
+                <span className="capitalize">{selectedDept}</span>
+              </span>
+            )}
             <h1 className="text-4xl md:text-5xl font-extrabold text-white mb-3 tracking-tight">
               Book Collection
             </h1>
-            <p className="text-blue-100 text-lg mb-8 max-w-xl mx-auto">
+            <p className="text-slate-300 text-base sm:text-lg mb-6 max-w-xl mx-auto">
               Browse, search, and discover books from our curated academic library.
             </p>
 
             {/* Search */}
-            <div className="relative max-w-2xl mx-auto">
+            <div className="relative max-w-xl mx-auto">
               <svg className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z" />
               </svg>
@@ -143,7 +207,7 @@ export default function Books() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by title, author, category, or description…"
-                className="w-full pl-12 pr-10 py-3.5 rounded-xl bg-white text-slate-800 placeholder-slate-400 text-sm shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-300"
+                className="w-full pl-12 pr-10 py-3.5 rounded-xl bg-white text-slate-800 placeholder-slate-400 text-sm shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
               {searchQuery && (
                 <button onClick={() => setSearchQuery('')} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
@@ -298,22 +362,83 @@ export default function Books() {
                 )
               ) : (
                 <motion.div key="books" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                  <p className="text-sm text-slate-500 mb-5">
-                    Showing <span className="font-semibold text-slate-800">{books.length}</span> of{' '}
-                    <span className="font-semibold text-slate-800">{totalCount}</span> books
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                    <p className="text-sm text-slate-500">
+                      Showing <span className="font-semibold text-slate-800">{books.length}</span> of{' '}
+                      <span className="font-semibold text-slate-800">{totalCount}</span> books
+                    </p>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
-                    {books.map((book, i) => (
-                      <BookCard
-                        key={book.id}
-                        book={book}
-                        index={i}
-                        trackView
-                        onClick={setSelectedBook}
-                      />
-                    ))}
+                    <div className="inline-flex items-center rounded-xl bg-white border border-slate-200 p-1 shadow-xs">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('grid')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          viewMode === 'grid'
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Grid View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('wall')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          viewMode === 'wall'
+                            ? 'bg-slate-900 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        3D Drift Wall
+                      </button>
+                    </div>
                   </div>
+
+                  {viewMode === 'wall' ? (
+                    <div className="relative rounded-3xl overflow-hidden bg-[#0b0b0c] border border-slate-800 shadow-2xl" style={{ height: 600 }}>
+                      <div className="pointer-events-none absolute top-4 left-4 z-10 px-3 py-1.5 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/10 text-xs font-medium text-slate-200">
+                        Hover any book cover to lift • Click to inspect details
+                      </div>
+                      <DriftWall
+                        items={wallItems}
+                        columns={5}
+                        tileWidth={170}
+                        tileHeight={230}
+                        gap={18}
+                        tilt={0}
+                        turn={-14}
+                        perspective={1150}
+                        depth={120}
+                        speed={42}
+                        direction="up"
+                        variance={0.45}
+                        parallax={0.6}
+                        lift={64}
+                        fade={0}
+                        dim={0.55}
+                        overlayColor="#0b0b0c"
+                        radius={14}
+                        roll={0}
+                        pauseOnHover={false}
+                        grayscale={false}
+                        showLabels
+                        fallbackImage={BOOK_PLACEHOLDER}
+                        onItemClick={(item) => item.book && setSelectedBook(item.book)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                      {books.map((book, i) => (
+                        <BookCard
+                          key={book.id}
+                          book={book}
+                          index={i}
+                          trackView
+                          onClick={setSelectedBook}
+                        />
+                      ))}
+                    </div>
+                  )}
 
                   {/* Pagination */}
                   {totalPages > 1 && (
